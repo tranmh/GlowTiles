@@ -1,0 +1,13 @@
+{
+  // Emits src/engine -> dist/engine and src/server -> dist/server. The web part is built by Vite.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "sourceMap": true
+  },
+  "include": ["src/engine", "src/server"]
+}

@@ -1,0 +1,40 @@
+{
+  "name": "glowtiles",
+  "version": "0.1.0",
+  "description": "Software wall of Nanoleaf-style light panels with a browser viewer, a layout editor and an MCP server",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "glowtiles": "dist/server/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.8"
+  },
+  "scripts": {
+    "build": "npm run build:web && npm run build:server",
+    "build:web": "vite build",
+    "build:server": "tsc -p tsconfig.build.json",
+    "start": "node dist/server/index.js",
+    "dev": "tsx watch src/server/index.ts",
+    "dev:web": "vite",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.engine.json && tsc -p tsconfig.json",
+    "cert": "mkdir -p certs && openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1 -keyout certs/localhost-key.pem -out certs/localhost-cert.pem"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

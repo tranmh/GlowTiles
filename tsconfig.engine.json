@@ -1,0 +1,9 @@
+{
+  // Enforces that the engine uses neither DOM nor Node APIs: only the ES library is in scope.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": []
+  },
+  "include": ["src/engine"]
+}

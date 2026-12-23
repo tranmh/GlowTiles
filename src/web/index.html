@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08090d" />
+    <title>GlowTiles</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1018'/%3E%3Cpath fill='%23ff5fa2' d='M11 5h7l3.5 6-3.5 6h-7l-3.500-6z' transform='translate(1.500 -1)'/%3E%3Cpath fill='%235b8cff' d='M5.500 17h7l3.500 6-3.500 6h-7L2 23z' transform='translate(0 -1.500)'/%3E%3Cpath fill='%23ffc45e' d='M19.500 17h7l3.500 6-3.500 6h-7L16 23z' transform='translate(0 -1.500)'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="stage">
+      <div id="view" class="view"></div>
+      <section class="now" aria-label="Now playing" aria-live="polite">
+        <h1 id="now-name"></h1>
+        <p id="now-description"></p>
+        <p id="now-error" class="error" hidden></p>
+      </section>
+      <p id="denied" class="fatal" role="alert" hidden>
+        This server needs an access token, and this page has none or a wrong one. Open the viewer with the address
+        that ends in <code>?token=…</code>. The server uses the token in GLOWTILES_TOKEN; Claude can tell you the
+        complete address (tool <code>get_viewer_url</code>).
+      </p>
+      <p id="fatal" class="fatal" role="alert" hidden></p>
+      <p id="toast" class="toast" role="status"></p>
+      <section id="editor" class="editor" aria-label="Layout editor" hidden>
+        <div id="palette" class="palette"></div>
+        <div class="tools">
+          <button id="edit-undo" class="button" type="button" title="Undo (Ctrl+Z)">Undo</button>
+          <button id="edit-redo" class="button" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          <button id="edit-turn" class="button" type="button" title="Turn the selected panels (R)">Turn</button>
+          <button id="edit-delete" class="button" type="button" title="Delete the selected panels (Del)">Delete</button>
+          <button id="edit-save" class="button" type="button">Save as…</button>
+          <button id="edit-done" class="button primary" type="button">Done</button>
+        </div>
+        <p class="hint">Drag panels to attach them. Shift selects several. R or the wheel turns while dragging, Alt places freely.</p>
+      </section>
+      <button id="panel-toggle" class="icon-button panel-toggle" type="button" aria-controls="panel">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8" /><circle cx="13" cy="6" r="2" /><circle cx="7" cy="14" r="2" /></svg>
+      </button>
+    </main>
+
+    <aside id="panel" class="panel" aria-label="Controls">
+      <header class="panel-header">
+        <span class="wordmark">GlowTiles</span>
+        <span id="status" class="status" role="status"></span>
+      </header>
+      <fieldset id="controls" class="controls" disabled>
+        <div class="scroll">
+          <section aria-labelledby="patterns-title">
+            <h2 id="patterns-title">Patterns</h2>
+            <ul id="builtin-list" class="pattern-list"></ul>
+          </section>
+          <section id="custom-section" aria-labelledby="custom-title" hidden>
+            <h2 id="custom-title">Saved patterns</h2>
+            <ul id="custom-list" class="pattern-list custom"></ul>
+          </section>
+          <section id="params-section" aria-labelledby="params-title" hidden>
+            <div class="section-head">
+              <h2 id="params-title">Parameters</h2>
+              <button id="params-reset" class="link-button" type="button">Reset</button>
+            </div>
+            <div id="params" class="rows"></div>
+          </section>
+          <section aria-labelledby="layout-title">
+            <div class="section-head">
+              <h2 id="layout-title">Layout</h2>
+              <span class="links">
+                <button id="save-layout" class="link-button" type="button">Save as…</button>
+                <button id="edit-layout" class="link-button" type="button">Edit</button>
+              </span>
+            </div>
+            <p id="layout-info" class="note"></p>
+            <ul id="preset-list" class="pattern-list"></ul>
+            <div id="layout-params" class="rows"></div>
+          </section>
+          <section id="saved-layouts" aria-labelledby="layouts-title" hidden>
+            <h2 id="layouts-title">Saved layouts</h2>
+            <ul id="layout-list" class="pattern-list custom"></ul>
+          </section>
+        </div>
+        <section class="global" aria-labelledby="global-title">
+          <h2 id="global-title">Wall</h2>
+          <div id="options" class="rows"></div>
+          <div class="actions">
+            <button id="reset-view" class="button" type="button">Reset view</button>
+            <button id="clear" class="button" type="button">Blackout</button>
+          </div>
+        </section>
+      </fieldset>
+    </aside>
+
+    <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-text"></p>
+        <div class="actions">
+          <button class="button" value="cancel">Cancel</button>
+          <button id="confirm-ok" class="button danger" value="ok"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="save-dialog" class="dialog" aria-labelledby="save-title">
+      <form method="dialog">
+        <h2 id="save-title">Save the layout</h2>
+        <p>An existing one with the same name is replaced.</p>
+        <input id="save-name" type="text" maxlength="60" placeholder="Name" aria-label="Name" autocomplete="off" required />
+        <div class="actions">
+          <button class="button primary" value="save">Save</button>
+          <button class="button" value="cancel" formnovalidate>Cancel</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
