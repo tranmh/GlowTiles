@@ -628,6 +628,101 @@ describe('shuffle', () => {
     expect(state.nowPlaying).toBe(before);
   });
 
+  const layoutId = () => state.nowPlaying.layout.id;
+  const saveTwoOfEach = () => {
+    for (const id of ['mine', 'other']) state.savePattern(pattern('wall.clear()', { id }));
+    for (const name of ['One', 'Two']) {
+      state.useLayout('star');
+      state.saveLayout(name);
+    }
+  };
+  const PATTERNS = { presets: BUILTIN_PATTERNS.map((p) => p.id), saved: ['mine', 'other'] };
+  const LAYOUTS = { presets: LAYOUT_PRESETS.map((l) => l.id), saved: ['one', 'two'] };
+
+  it.each(['patterns', 'layouts', 'both'] as const)('changes %s, from the presets, the saved ones or both', (shuffleWhat) => {
+    saveTwoOfEach();
+    for (const shuffleFrom of ['presets', 'saved', 'both'] as const) {
+      state.play('rain');
+      state.useLayout('star');
+      state.setOptions({ shuffleWhat, shuffleFrom });
+      const current = () => {
+        const { source } = state.nowPlaying;
+        return [source.kind === 'custom' ? source.pattern.id : playing(), layoutId()];
+      };
+      const seen = [new Set<string>(), new Set<string>()];
+      let last = current();
+      for (let i = 0; i < 400; i++) {
+        // Both change in one step.
+        expect(changesIn(SECONDS)).toBe(1);
+        const now = current();
+        [shuffleWhat !== 'layouts', shuffleWhat !== 'patterns'].forEach((changes, k) => {
+          expect(now[k] !== last[k]).toBe(changes);
+          seen[k].add(now[k]);
+        });
+        last = now;
+      }
+      const pool = (all: typeof PATTERNS) => (shuffleFrom === 'both' ? [...all.presets, ...all.saved] : [...all[shuffleFrom]]).sort();
+      expect([...seen[0]].sort()).toEqual(shuffleWhat === 'layouts' ? ['rain'] : pool(PATTERNS));
+      expect([...seen[1]].sort()).toEqual(shuffleWhat === 'patterns' ? ['star'] : pool(LAYOUTS));
+    }
+  });
+
+  it('goes on counting when there is nothing else to choose, and picks up what is saved later', () => {
+    state.play('rain');
+    state.setOptions({ shuffleWhat: 'both', shuffleFrom: 'saved' });
+    expect(changesIn(SECONDS * 3)).toBe(0);
+    expect(state.shuffleInMs).toBe(SECONDS * 1000);
+    state.savePattern(pattern('wall.clear()', { id: 'mine' }));
+    expect(changesIn(SECONDS)).toBe(1);
+    expect(state.nowPlaying.source).toMatchObject({ kind: 'custom', pattern: { id: 'mine' } });
+    expect(changesIn(SECONDS * 3)).toBe(0);
+  });
+
+  it('never replaces a layout that is not saved', () => {
+    state.useLayout('star');
+    state.setPanels(state.nowPlaying.layout.panels.slice(1));
+    const { layout } = state.nowPlaying;
+    state.setOptions({ shuffleWhat: 'layouts', shuffleFrom: 'both' });
+    expect(changesIn(SECONDS * 5)).toBe(0);
+    state.setOptions({ shuffleWhat: 'both' });
+    expect(changesIn(SECONDS * 5)).toBe(5);
+    expect(state.nowPlaying.layout).toBe(layout);
+    state.saveLayout('Kept');
+    wait(SECONDS);
+    expect(layoutId()).not.toBe('kept');
+  });
+
+  it('gives a layout chosen in a viewer the full time if it changes layouts', () => {
+    state.setOptions({ shuffleWhat: 'layouts' });
+    wait(20);
+    state.useLayout('star');
+    expect(state.shuffleInMs).toBe(SECONDS * 1000);
+    expect(state.nowPlaying.options.shuffle).toBe(true);
+  });
+
+  it('is switched off by a layout set through MCP only if it changes layouts', async () => {
+    const client = await connectInMemory();
+    for (const [name, args] of [
+      ['set_layout', { id: 'star' }],
+      ['set_layout', { panels: [{ shape: 'square', x: 0, y: 0, rotation: 0 }] }],
+      ['edit_layout', { add: [{ shape: 'square', x: 1000, y: 0, rotation: 0 }] }],
+    ] as const) {
+      state.setOptions({ shuffle: true, shuffleWhat: 'patterns' });
+      expect((await call(client, name, args)).text).not.toContain('Shuffle');
+      expect(state.nowPlaying.options.shuffle).toBe(true);
+      if (name === 'edit_layout') state.useLayout('star');
+      state.setOptions({ shuffleWhat: 'both' });
+      expect((await call(client, name, args)).text).toContain('Shuffle was on and is now off');
+      expect(state.nowPlaying.options.shuffle).toBe(false);
+    }
+    // Saving alone changes nothing on the wall.
+    state.setOptions({ shuffle: true });
+    expect((await call(client, 'edit_layout', { save_as: 'Mine' })).text).not.toContain('Shuffle');
+    expect((await call(client, 'set_options', { shuffleWhat: 'layouts', shuffleFrom: 'both' })).isError).toBe(false);
+    expect((await call(client, 'get_snapshot')).text).toContain('Shuffle: next layout in ');
+    expect((await call(client, 'set_options', { shuffleWhat: 'all' })).isError).toBe(true);
+  });
+
   it('is switched off by whatever the MCP tools show, in one broadcast, and says so once', async () => {
     const client = await connectInMemory();
     const requests: [string, object][] = [
@@ -687,8 +782,8 @@ describe('shuffle', () => {
     const timer = (state as unknown as { shuffleTimer: NodeJS.Timeout & { _destroyed: boolean } });
     expect(timer.shuffleTimer.hasRef()).toBe(false);
     const viewer = await openViewer(`${server.url}/ws`);
-    viewer.send({ type: 'setOptions', options: { shuffleSeconds: 5, shuffle: true } });
-    await viewer.waitFor('state', (m) => m.state.options.shuffleSeconds === 5);
+    viewer.send({ type: 'setOptions', options: { shuffleSeconds: 5, shuffle: true, shuffleWhat: 'both', shuffleFrom: 'saved' } });
+    await viewer.waitFor('state', (m) => m.state.options.shuffleSeconds === 5 && m.state.options.shuffleWhat === 'both' && m.state.options.shuffleFrom === 'saved');
     viewer.send({ type: 'play', patternId: 'aurora' });
     await viewer.waitFor('state', (m) => m.state.revision === 2 && m.state.options.shuffle);
     viewer.send({ type: 'clear' });

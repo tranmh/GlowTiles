@@ -50,10 +50,12 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
   private clockSince: number;
 
   /**
-   * Shuffle: while it is on, another built-in pattern starts after `shuffleSeconds` of real time.
+   * Shuffle: while it is on, the pattern, the layout or both (`shuffleWhat`) change after `shuffleSeconds`
+   * of real time, to a random one of the presets, the saved ones or both (`shuffleFrom`).
    *
-   * The countdown restarts at its full length when anything starts playing, when shuffle is switched on
-   * and when `shuffleSeconds` changes. It stands still while speed is 0; other speeds do not affect it.
+   * The countdown restarts at its full length when anything starts playing, when shuffle is switched on,
+   * when `shuffleSeconds` changes, and with another layout if shuffle changes layouts. It stands still
+   * while speed is 0; other speeds do not affect it.
    * Every state sent to a viewer contains the time left at that moment (NowPlaying.shuffleInMs).
    */
   private shuffleLeftMs: number;
@@ -101,12 +103,12 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
     return this.clock + (Math.max(0, Date.now() - this.clockSince) / 1000) * this.playing.options.speed;
   }
 
-  /** Milliseconds from now until shuffle starts another pattern, or null if it is off. Stands still while paused. */
+  /** Milliseconds from now until the next change by shuffle, or null if it is off. Stands still while paused. */
   get shuffleInMs(): number | null {
     return this.playing.options.shuffle ? this.shuffleRemaining() : null;
   }
 
-  /** Lets shuffle change the pattern from now on. Until this is called, only the countdown is kept. */
+  /** Lets shuffle change the wall from now on. Until this is called, only the countdown is kept. */
   startShuffle(): void {
     this.shuffleRunning = true;
     this.scheduleShuffle();
@@ -133,15 +135,63 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
     clearTimeout(this.shuffleTimer);
     const { shuffle, speed } = this.playing.options;
     if (!this.shuffleRunning || !shuffle || speed === 0) return;
-    this.shuffleTimer = setTimeout(() => this.playRandom(), this.shuffleRemaining());
+    this.shuffleTimer = setTimeout(() => this.shuffleNow(), this.shuffleRemaining());
     this.shuffleTimer.unref();
   }
 
-  /** Starts a random built-in pattern other than the current one. */
-  private playRandom(): void {
-    const { source } = this.playing;
-    const others = BUILTIN_PATTERNS.filter((p) => source.kind !== 'builtin' || p.id !== source.patternId);
-    this.play(others[Math.floor(Math.random() * others.length)].id);
+  /** Changes what shuffle is set to change, in one step. If there is nothing else to choose, all goes on as it is. */
+  private shuffleNow(): void {
+    const { shuffleWhat } = this.playing.options;
+    const source = shuffleWhat === 'layouts' ? undefined : this.randomSource();
+    const layout = shuffleWhat === 'patterns' ? undefined : this.randomLayout();
+    if (source || layout) this.restart({ ...(source && { source }), ...(layout && { layout }) });
+    this.setCountdown(this.playing.options.shuffleSeconds * 1000);
+    this.emit('state');
+  }
+
+  /** A random pattern other than the current one, with its default params. */
+  private randomSource(): PlaySource | undefined {
+    const { source, options } = this.playing;
+    const current = source.kind === 'builtin' ? source.patternId : source.kind === 'custom' ? source.pattern.id : null;
+    const choices: PlaySource[] = [];
+    if (options.shuffleFrom !== 'saved') {
+      for (const { id } of BUILTIN_PATTERNS) if (id !== current) choices.push({ kind: 'builtin', patternId: id, params: {} });
+    }
+    if (options.shuffleFrom !== 'presets') {
+      for (const pattern of this.store.list()) if (pattern.id !== current) choices.push({ kind: 'custom', pattern, params: {} });
+    }
+    return pickRandom(choices);
+  }
+
+  /** A random layout other than the current one. An unsaved layout is never replaced, because it would be lost. */
+  private randomLayout(): Layout | undefined {
+    const { layout, options } = this.playing;
+    if (layout.id === UNSAVED) return undefined;
+    const choices: (() => Layout)[] = [];
+    if (options.shuffleFrom !== 'saved') {
+      for (const preset of LAYOUT_PRESETS) if (preset.id !== layout.id) choices.push(() => buildPreset(preset, {}));
+    }
+    if (options.shuffleFrom !== 'presets') {
+      for (const saved of this.layoutStore.list()) if (saved.id !== layout.id) choices.push(() => saved);
+    }
+    return pickRandom(choices)?.();
+  }
+
+  /** Starts the animation from the beginning with another source, layout or both. */
+  private restart(changes: Partial<Pick<Playback, 'source' | 'layout'>>, endShuffle = false): void {
+    const now = Date.now();
+    this.clock = 0;
+    this.clockSince = now;
+    this.error = null;
+    this.playing = {
+      ...this.playing,
+      ...changes,
+      revision: this.playing.revision + 1,
+      seed: changes.source ? newSeed() : this.playing.seed,
+      startedAt: now,
+      options: endShuffle ? { ...this.playing.options, shuffle: false } : this.playing.options,
+    };
+    if (changes.layout) this.layoutStore.saveCurrent(changes.layout);
   }
 
   /**
@@ -149,18 +199,7 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
    * shuffle is switched off, so that the source stays until something else is requested.
    */
   playSource(source: PlaySource, endShuffle = false): void {
-    const now = Date.now();
-    this.clock = 0;
-    this.clockSince = now;
-    this.error = null;
-    this.playing = {
-      ...this.playing,
-      revision: this.playing.revision + 1,
-      seed: newSeed(),
-      startedAt: now,
-      source,
-      options: endShuffle ? { ...this.playing.options, shuffle: false } : this.playing.options,
-    };
+    this.restart({ source }, endShuffle);
     this.setCountdown(this.playing.options.shuffleSeconds * 1000);
     this.emit('state');
   }
@@ -209,7 +248,7 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
     const source = params ? this.withParams(params) : this.playing.source;
     const before = this.playing.options;
     const next = { ...before };
-    const { speed, brightness, color, shuffle, shuffleSeconds } = options;
+    const { speed, brightness, color, shuffle, shuffleSeconds, shuffleWhat, shuffleFrom } = options;
     if (speed !== undefined) {
       if (!(speed >= 0 && speed <= LIMITS.maxSpeed)) throw new RequestError(`speed must be from 0 to ${LIMITS.maxSpeed}`);
       next.speed = speed;
@@ -232,6 +271,8 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
       }
       next.shuffleSeconds = shuffleSeconds;
     }
+    if (shuffleWhat !== undefined) next.shuffleWhat = shuffleWhat;
+    if (shuffleFrom !== undefined) next.shuffleFrom = shuffleFrom;
 
     this.clock = this.patternTime;
     this.clockSince = Date.now();
@@ -264,20 +305,19 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
 
   /**
    * Puts up other panels. What is playing starts again on them, because its state may refer to zones
-   * that no longer exist. Shuffle and its countdown go on.
+   * that no longer exist. If shuffle changes layouts, this one stays for the full time, or with `keep`
+   * until something else is requested: shuffle is switched off. Otherwise shuffle and its countdown go on.
    */
-  private applyLayout(layout: Layout): void {
-    const now = Date.now();
-    this.clock = 0;
-    this.clockSince = now;
-    this.error = null;
-    this.playing = { ...this.playing, revision: this.playing.revision + 1, startedAt: now, layout };
-    this.layoutStore.saveCurrent(layout);
+  private applyLayout(layout: Layout, keep: boolean): void {
+    const { shuffleWhat, shuffleSeconds } = this.playing.options;
+    const shuffled = shuffleWhat !== 'patterns';
+    this.restart({ layout }, keep && shuffled);
+    this.setCountdown(shuffled ? shuffleSeconds * 1000 : this.shuffleRemaining());
     this.emit('state');
   }
 
-  /** Puts up a preset or saved layout. */
-  useLayout(id: string, params: Params = {}): Layout {
+  /** Puts up a preset or saved layout. For `keep` see applyLayout(). */
+  useLayout(id: string, params: Params = {}, keep = false): Layout {
     const preset = getLayoutPreset(id);
     const layout = preset ? undefined : this.layoutStore.get(id);
     if (!preset && !layout) {
@@ -287,18 +327,18 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
     const next = preset ? buildPreset(preset, params) : layout!;
     const problems = validatePanels(next.panels);
     if (problems.length) throw new RequestError(problems.join('\n'));
-    this.applyLayout(next);
+    this.applyLayout(next, keep);
     return next;
   }
 
-  /** Puts up the given panels, which are checked. Without a name they are a variation of the current layout. */
-  setPanels(panels: Panel[], name?: string): Layout {
+  /** Puts up the given panels, which are checked. Without a name they are a variation of the current layout. For `keep` see applyLayout(). */
+  setPanels(panels: Panel[], name?: string, keep = false): Layout {
     const problems = validatePanels(panels);
     if (problems.length) throw new RequestError(problems.join('\n'));
     const { layout } = this.playing;
     const edited = layout.id === UNSAVED ? layout.name : `${layout.name.slice(0, 50)} (edited)`;
     const next = { id: UNSAVED, name: name ?? edited, panels };
-    this.applyLayout(next);
+    this.applyLayout(next, keep);
     return next;
   }
 
@@ -357,6 +397,11 @@ export class WallState extends EventEmitter<{ state: []; patterns: []; layouts: 
     this.error = error;
     return true;
   }
+}
+
+/** undefined if there is nothing to choose from. */
+function pickRandom<T>(items: readonly T[]): T | undefined {
+  return items[Math.floor(Math.random() * items.length)];
 }
 
 function newSeed(): number {

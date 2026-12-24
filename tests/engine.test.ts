@@ -523,7 +523,7 @@ describe('contract', () => {
     const zones = Math.max(...SHAPE_IDS.map((id) => SHAPES[id].zones.length));
     expect(LIMITS.maxColorsPerFrame).toBe(LAYOUT_LIMITS.maxPanels * zones);
     expect(LIMITS.maxTotalColors).toBeGreaterThanOrEqual(LIMITS.maxColorsPerFrame);
-    expect(DEFAULT_OPTIONS).toEqual({ speed: 1, brightness: 1, color: null, shuffle: true, shuffleSeconds: 30 });
+    expect(DEFAULT_OPTIONS).toEqual({ speed: 1, brightness: 1, color: null, shuffle: true, shuffleSeconds: 30, shuffleWhat: 'patterns', shuffleFrom: 'presets' });
     expect(DEFAULT_OPTIONS.shuffleSeconds).toBeGreaterThanOrEqual(LIMITS.minShuffleSeconds);
     expect(DEFAULT_OPTIONS.shuffleSeconds).toBeLessThanOrEqual(LIMITS.maxShuffleSeconds);
   });

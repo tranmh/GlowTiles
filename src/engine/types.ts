@@ -101,6 +101,13 @@ export type PlaySource =
   /** A static drawing. An empty list is a dark wall. */
   | { kind: 'panels'; panels: PanelColor[] };
 
+/** What shuffle changes. */
+export const SHUFFLE_WHAT = ['patterns', 'layouts', 'both'] as const;
+export type ShuffleWhat = (typeof SHUFFLE_WHAT)[number];
+/** What shuffle chooses from: what comes with GlowTiles, what the user has saved, or both. */
+export const SHUFFLE_FROM = ['presets', 'saved', 'both'] as const;
+export type ShuffleFrom = (typeof SHUFFLE_FROM)[number];
+
 export interface GlobalOptions {
   /** Time multiplier, 0-5. 0 pauses. */
   speed: number;
@@ -111,10 +118,13 @@ export interface GlobalOptions {
    * explicitly. null leaves each pattern its own default colour.
    */
   color: string | null;
-  /** Whether the server switches to another built-in pattern at random after a while. Not used by the engine. */
+  /** Whether the server changes the pattern, the layout or both at random after a while. Not used by the engine. */
   shuffle: boolean;
-  /** How long each pattern plays before shuffle picks the next one. */
+  /** Time between two changes by shuffle. */
   shuffleSeconds: number;
+  shuffleWhat: ShuffleWhat;
+  /** Applies to patterns and layouts alike. */
+  shuffleFrom: ShuffleFrom;
 }
 
 export const DEFAULT_OPTIONS: Readonly<GlobalOptions> = {
@@ -123,6 +133,8 @@ export const DEFAULT_OPTIONS: Readonly<GlobalOptions> = {
   color: null,
   shuffle: true,
   shuffleSeconds: 30,
+  shuffleWhat: 'patterns',
+  shuffleFrom: 'presets',
 };
 
 /** One playback, as the server keeps it. */
@@ -148,7 +160,7 @@ export interface Playback {
 /** What viewers receive. */
 export interface NowPlaying extends Playback {
   /**
-   * Milliseconds until shuffle starts another pattern, measured when the message is sent: a duration, so
+   * Milliseconds until the next change by shuffle, measured when the message is sent: a duration, so
    * that the clocks of server and viewer need not agree. Stands still while speed is 0. null if shuffle
    * is off.
    */

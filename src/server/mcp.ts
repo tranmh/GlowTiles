@@ -7,6 +7,8 @@ import {
   isColor,
   LAYOUT_LIMITS,
   LIMITS,
+  SHUFFLE_FROM,
+  SHUFFLE_WHAT,
   neighboursOf,
   nextPanelId,
   portsOf,
@@ -55,12 +57,14 @@ const INSTRUCTIONS = `GlowTiles is a virtual wall of Nanoleaf-style light panels
 - For anything else that moves or glows, write code with create_pattern. It is tested first; if it fails, fix the reported error and call it again.
 - Use set_panels for fixed colours of single panels (ids from get_layout), show_frames for short sequences of them.
 - To rearrange the wall, use set_layout with a preset, a saved layout or your own panels, and edit_layout for changes. Do this only if the user asks for it: the layout may be their own work. Offer to save it with set_layout's or edit_layout's save_as before replacing an unsaved one.
-- Everything you show stays until something else is requested. Only in shuffle mode, which is on at first, the wall changes to a random built-in pattern every shuffleSeconds; showing something switches shuffle off, set_options switches it on again. Changing the layout does not affect it.
+- Everything you show stays until something else is requested. Only in shuffle mode, which is on at first, the wall changes at random every shuffleSeconds: the pattern, the layout or both (shuffleWhat), chosen from the presets, the saved ones or both (shuffleFrom). Showing something switches shuffle off, and so does changing the layout if shuffle changes layouts; set_options switches it on again.
 - Check your own work with get_snapshot. If the user sees nothing, give them the address from get_viewer_url.
 
 ${LAYOUT_DOC}
 
 ${WALL_API_DOC}`;
+
+const SHUFFLED = { patterns: 'pattern', layouts: 'layout', both: 'pattern and layout' } as const;
 
 const idSchema = z.union([z.string(), z.number()]).transform(String);
 
@@ -234,6 +238,8 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
   };
   const withNotes = (message: string, notes: (string | false)[]) => [message, ...notes.filter(Boolean)].join('\n');
 
+  const SHUFFLE_ENDED = 'Shuffle was on and is now off; turn it back on with set_options.';
+
   /**
    * Shows something on request, which must switch shuffle off. Adds to the returned message what the model
    * should know: that shuffle is off now, that nobody is looking, or that the options hide the picture.
@@ -241,7 +247,7 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
   const show = (start: () => string): string => {
     const shuffled = state.nowPlaying.options.shuffle;
     const message = start();
-    return withNotes(message, [shuffled && 'Shuffle was on and is now off; turn it back on with set_options.', ...visibilityNotes()]);
+    return withNotes(message, [shuffled && SHUFFLE_ENDED, ...visibilityNotes()]);
   };
 
   server.registerTool(
@@ -289,13 +295,21 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
         shuffle: z
           .boolean()
           .optional()
-          .describe('Shuffle mode: start another built-in pattern, chosen at random, every shuffleSeconds. Showing something switches it off'),
+          .describe('Shuffle mode: change to something else, chosen at random, every shuffleSeconds. Showing something switches it off'),
         shuffleSeconds: z
           .number()
           .min(LIMITS.minShuffleSeconds)
           .max(LIMITS.maxShuffleSeconds)
           .optional()
-          .describe('How long each pattern plays in shuffle mode, in seconds'),
+          .describe('Time between two changes in shuffle mode, in seconds'),
+        shuffleWhat: z
+          .enum(SHUFFLE_WHAT)
+          .optional()
+          .describe('What shuffle changes. Layouts change only while the current one is a preset or saved: an unsaved one is never replaced'),
+        shuffleFrom: z
+          .enum(SHUFFLE_FROM)
+          .optional()
+          .describe('What shuffle chooses from, for patterns and layouts alike: "presets" are the built-in ones, "saved" those of the user'),
         params: paramsSchema.optional().describe('Params of the running pattern to change, e.g. {"color": "red"}'),
       },
       annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -439,10 +453,10 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
   // --- Layout ------------------------------------------------------------------------------------
 
   /** Message after a change of the layout. */
-  const layoutChanged = (saved: boolean): string =>
+  const layoutChanged = (saved: boolean, shuffled: boolean): string =>
     withNotes(
       `The layout is now ${describeLayout(state.nowPlaying.layout)}.${saved ? ' Saved.' : ''} The wall shows: ${describeSource(state.nowPlaying)}.`,
-      visibilityNotes(),
+      [shuffled && !state.nowPlaying.options.shuffle && SHUFFLE_ENDED, ...visibilityNotes()],
     );
   const saveAsSchema = nameSchema.optional().describe('Also save the resulting layout permanently under this name; the same name replaces an earlier one');
 
@@ -488,10 +502,11 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
       run(() => {
         if ((id === undefined) === (panels === undefined)) throw new RequestError('Give either id or panels');
         if (panels && params) throw new RequestError('params are for presets only');
-        if (panels) state.setPanels(addPanels([], panels), name ?? save_as ?? 'Custom layout');
-        else state.useLayout(id!, params);
+        const { shuffle } = state.nowPlaying.options;
+        if (panels) state.setPanels(addPanels([], panels), name ?? save_as ?? 'Custom layout', true);
+        else state.useLayout(id!, params, true);
         if (save_as) state.saveLayout(save_as);
-        return layoutChanged(save_as !== undefined);
+        return layoutChanged(save_as !== undefined, shuffle);
       }),
   );
 
@@ -515,6 +530,7 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
     ({ remove = [], move = [], add = [], save_as }) =>
       run(() => {
         let { panels } = state.nowPlaying.layout;
+        const { shuffle } = state.nowPlaying.options;
         const find = (id: string) => {
           const panel = panels.find((p) => p.id === id);
           if (!panel) throw new RequestError(`There is no panel "${id}", see get_layout`);
@@ -531,9 +547,9 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
           panels = panels.map((p) => (p === old ? moved : p));
         }
         panels = addPanels(panels, add);
-        if (remove.length || move.length || add.length) state.setPanels(panels);
+        if (remove.length || move.length || add.length) state.setPanels(panels, undefined, true);
         if (save_as) state.saveLayout(save_as);
-        return layoutChanged(save_as !== undefined);
+        return layoutChanged(save_as !== undefined, shuffle);
       }),
   );
 
@@ -581,7 +597,7 @@ export function createMcpServer({ state, viewerUrl, viewerCount }: McpContext): 
           `Options: ${JSON.stringify(nowPlaying.options)}`,
           ...(next === null
             ? []
-            : [`Shuffle: next pattern in ${Math.ceil(next / 1000)}s${nowPlaying.options.speed === 0 ? ' of playing (paused)' : ''}`]),
+            : [`Shuffle: next ${SHUFFLED[nowPlaying.options.shuffleWhat]} in ${Math.ceil(next / 1000)}s${nowPlaying.options.speed === 0 ? ' of playing (paused)' : ''}`]),
           `Viewers connected: ${viewerCount()}`,
         ];
         if (viewerError) lines.push(`The viewer reported: ${describeError(viewerError, code)}`);

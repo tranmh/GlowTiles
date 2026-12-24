@@ -1,7 +1,7 @@
 # GlowTiles
 
 A software wall of Nanoleaf-style light panels, shown in the browser: hexagons, triangles, squares, light bars and
-wood-look Elements, freely combined on one wall. It comes with 20 animations, a shuffle mode that cycles through them, 12 layouts,
+wood-look Elements, freely combined on one wall. It comes with 20 animations, a shuffle mode for patterns and layouts, 12 layouts,
 an editor to arrange the panels by hand, and an MCP server, so that you can ask Claude for anything else
 ("build a tree from triangles", "make it look like a thunderstorm at sea", "a slow sunset, only on the hexagons").
 
@@ -38,21 +38,28 @@ Drag to move the wall, scroll or pinch to zoom. The panel on the right, which th
 - **Layout**: ready-made and saved arrangements, *Edit* and *Save as…*.
 - **Speed** (0 pauses), **Brightness**, and **Base colour**, which every pattern with a colour parameter uses unless
   that is set separately.
-- **Shuffle** and **Change every**.
+- **Shuffle**, with what to **Change**, what to **Choose from** and **Change every**.
 - **Reset view**, and **Blackout**, which turns all panels off.
 
 Add `?fps` to the address to see the frame rate.
 
 ### Shuffle
 
-Shuffle switches to another pattern, chosen at random, after a while. A countdown shows when.
+Shuffle changes the wall at random after a while. A countdown shows when.
+
+- **Change**: patterns (the default), layouts, or both at the same moment.
+- **Choose from**: presets (the default), which are the built-in patterns and layouts, your saved ones, or both. This
+  applies to patterns and layouts alike.
 
 - It is on when the server starts and changes every 30 seconds; 5 seconds to 10 minutes are possible.
-- It picks built-in patterns only, with their default parameters, and never the same one twice in a row.
+- Patterns and layouts have their default parameters, and the same one never comes twice in a row. If there is no other to
+  choose, for example because nothing is saved, the current one stays.
 - Clicking a pattern, a saved one included, restarts the countdown; shuffle stays on.
 - Changing the interval or switching shuffle on also restarts the countdown. At speed 0 it stands still.
 - Blackout, and everything that is shown through MCP, switches shuffle off, so that it stays until something else is requested.
-- It changes the pattern only, never the layout. Changing the layout leaves shuffle and its countdown alone.
+- A layout that is not saved is never replaced, because it would be lost. The panel says so; save it to let shuffle go on.
+- While shuffle changes layouts, choosing one restarts the countdown, and editing one or changing it through MCP switches
+  shuffle off. Otherwise layout changes leave shuffle and its countdown alone.
 
 ## The 20 built-in patterns
 
@@ -175,7 +182,7 @@ A stdio process that forwards to a server with HTTPS or a token needs the same `
 |---|---|
 | `list_patterns` | Built-in and saved patterns with their params |
 | `play_pattern` | Start a pattern by `id`, optionally with `params` |
-| `set_options` | `speed`, `brightness`, base `color`, `shuffle`, `shuffleSeconds`; also `params` of the running pattern. Nothing restarts |
+| `set_options` | `speed`, `brightness`, base `color`, `shuffle`, `shuffleSeconds`, `shuffleWhat`, `shuffleFrom`; also `params` of the running pattern. Nothing restarts |
 | `create_pattern` | Write a new animation in JavaScript. It is tried out first, and errors are returned; `save: true` keeps it |
 | `delete_pattern` | Delete a saved pattern |
 | `set_panels` | Static colours by panel, or by `zone` of a panel; `keep: true` adds to the current ones |

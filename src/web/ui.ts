@@ -160,6 +160,12 @@ function sliderControl(
   return control;
 }
 
+/** A choice from fixed values that are shown under other names. */
+function choiceControl<T extends string>(label: string, description: string, names: Record<T, string>, onEdit: (v: T) => void): Control {
+  const input = el('select', {}, ...Object.entries<string>(names).map(([value, textContent]) => el('option', { value, textContent })));
+  return new Control(label, description, input, (v) => (input.value = String(v)), () => input.value, (v) => onEdit(v as T));
+}
+
 /** A slider over a list of values. A value between them is shown as it is, with the handle at the nearest. */
 function stopsControl(
   label: string,
@@ -283,6 +289,10 @@ export class UI {
   private readonly colorReset = el('button', { type: 'button', className: 'link-button', textContent: 'Pattern default' });
   private readonly shuffle: Control;
   private readonly shuffleSeconds: Control;
+  private readonly shuffleWhat: Control;
+  private readonly shuffleFrom: Control;
+  /** Why shuffle does not change something that it is set to change. */
+  private readonly shuffleNote = el('p', { className: 'note', hidden: true });
   private readonly countdown = new Countdown();
   private readonly countdownText = el('span');
   private readonly countdownBar = el('i');
@@ -331,13 +341,25 @@ export class UI {
     this.colorReset.addEventListener('click', () => this.optionBatch.add({ color: null }));
     this.shuffle = switchControl(
       'Shuffle',
-      'Switch to another built-in pattern at random after a while',
+      'Change the pattern, the layout or both at random after a while',
       (shuffle) => this.optionBatch.add({ shuffle }),
       this.countdownNode,
     );
+    this.shuffleWhat = choiceControl(
+      'Change',
+      'What shuffle changes',
+      { patterns: 'Patterns', layouts: 'Layouts', both: 'Patterns and layouts' },
+      (shuffleWhat) => this.optionBatch.add({ shuffleWhat }),
+    );
+    this.shuffleFrom = choiceControl(
+      'Choose from',
+      'What shuffle chooses from: the ready-made patterns and layouts, your saved ones, or both',
+      { presets: 'Presets', saved: 'Saved', both: 'Presets and saved' },
+      (shuffleFrom) => this.optionBatch.add({ shuffleFrom }),
+    );
     this.shuffleSeconds = stopsControl(
       'Change every',
-      'How long each pattern plays while shuffle is on',
+      'Time between two changes while shuffle is on',
       SHUFFLE_STOPS,
       duration,
       (shuffleSeconds) => this.optionBatch.add({ shuffleSeconds }),
@@ -347,7 +369,10 @@ export class UI {
       this.brightness.row,
       this.color.row,
       this.shuffle.row,
+      this.shuffleWhat.row,
+      this.shuffleFrom.row,
       this.shuffleSeconds.row,
+      this.shuffleNote,
     );
     setInterval(() => this.showCountdown(), COUNTDOWN_MS);
 
@@ -435,10 +460,31 @@ export class UI {
     this.brightness.sync(options.brightness);
     this.shuffle.sync(options.shuffle);
     this.shuffleSeconds.sync(options.shuffleSeconds);
+    this.shuffleWhat.sync(options.shuffleWhat);
+    this.shuffleFrom.sync(options.shuffleFrom);
+    this.showShuffleNote();
     this.showCountdown();
     // Without a base colour, shows what the pattern uses instead.
     this.color.sync(options.color ?? (isColor(params.color) ? params.color : DEFAULT_COLOR));
     this.colorReset.disabled = options.color === null;
+  }
+
+  private showShuffleNote(): void {
+    if (!this.state) return;
+    const { options, layout } = this.state;
+    const { shuffle, shuffleWhat, shuffleFrom } = options;
+    const notes: string[] = [];
+    const checkSaved = (noun: string, count: number) => {
+      if (shuffleFrom !== 'saved' || count > 1) return;
+      notes.push(count ? `There is only one saved ${noun}.` : `There are no saved ${noun}s yet.`);
+    };
+    if (shuffleWhat !== 'layouts') checkSaved('pattern', this.patterns.filter((p) => !p.builtin).length);
+    if (shuffleWhat !== 'patterns') {
+      if (layout.id === UNSAVED) notes.push('The layout stays, because it is not saved and would be lost.');
+      else checkSaved('layout', this.layouts.filter((l) => !l.preset).length);
+    }
+    this.shuffleNote.textContent = notes.join(' ');
+    this.shuffleNote.hidden = !shuffle || notes.length === 0;
   }
 
   private showCountdown(): void {
@@ -574,6 +620,7 @@ export class UI {
     byId('layout-list').replaceChildren(...saved.map((l) => this.layoutItem(l)));
     byId('saved-layouts').hidden = saved.length === 0;
     if (this.state) this.showLayout(this.state.layout);
+    this.showShuffleNote();
   }
 
   private layoutItem({ id, name, description, preset }: LayoutInfo): HTMLLIElement {
@@ -652,6 +699,12 @@ export class UI {
     on('edit-layout', (editor) => {
       if (editor.active) editor.close();
       else {
+        const options = this.state?.options;
+        if (options?.shuffle && options.shuffleWhat !== 'patterns') {
+          // It would take the layout away while it is being edited.
+          this.optionBatch.add({ shuffle: false });
+          this.toast('Shuffle is off now, so that the layout stays while you edit it.');
+        }
         editor.open();
         if (NARROW.matches) byId('panel-toggle').click();
       }
